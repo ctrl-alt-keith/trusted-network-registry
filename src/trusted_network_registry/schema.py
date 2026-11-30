@@ -186,7 +186,8 @@ def validate_publisher_config(config: dict[str, Any]) -> None:
         network = _parse_network(entry["cidr"], f"static_entries[{index}].cidr")
         _reject_universal_cidr(network, f"static_entries[{index}].cidr")
         _non_empty_string(entry["source_ref"], f"static_entries[{index}].source_ref")
-        if entry.get("status", "active") not in ENTRY_STATUSES:
+        status = entry.get("status", "active")
+        if not isinstance(status, str) or status not in ENTRY_STATUSES:
             raise SchemaError(f"static_entries[{index}].status must be active or inactive")
 
     meraki = config.get("meraki", {})
@@ -210,7 +211,7 @@ def validate_publisher_config(config: dict[str, Any]) -> None:
         raise SchemaError("publish config must be an object")
     _reject_unknown(publish, PUBLISH_CONFIG_KEYS, "publish config")
     target = publish.get("target", "local_file")
-    if target not in PUBLISH_TARGETS:
+    if not isinstance(target, str) or target not in PUBLISH_TARGETS:
         raise SchemaError("publish.target must be local_file or object_storage")
     if target == "local_file" and not publish.get("local_path"):
         raise SchemaError("publish.local_path is required for local_file")
