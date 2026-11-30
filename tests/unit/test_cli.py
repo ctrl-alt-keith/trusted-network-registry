@@ -75,6 +75,32 @@ local_path = "registry.json"
         self.assertEqual(payload["status"], "error")
         self.assertIn("universal allow CIDR", payload["error"])
 
+    def test_validate_config_reports_malformed_enum_values_as_json(self) -> None:
+        cases = (
+            (
+                "static_entries[0].status",
+                '[[static_entries]]\nid = "example"\ncidr = "198.51.100.42/24"\n'
+                'source_ref = "static-admin"\nstatus = []\n'
+                '[publish]\nlocal_path = "registry.json"\n',
+            ),
+            (
+                "publish.target",
+                '[publish]\ntarget = []\nlocal_path = "registry.json"\n',
+            ),
+        )
+        for field, config_text in cases:
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as tmp:
+                config_path = Path(tmp) / "publisher-config.toml"
+                config_path.write_text(config_text, encoding="utf-8")
+
+                result = _run_cli(["validate-config", str(config_path)])
+
+                self.assertEqual(result.exit_code, 1)
+                self.assertEqual(result.stdout, "")
+                payload = json.loads(result.stderr)
+                self.assertEqual(payload["status"], "error")
+                self.assertIn(field, payload["error"])
+
     def test_validate_config_does_not_echo_malformed_cidr(self) -> None:
         private_cidr = "10.23.45.67/not-a-prefix"
         with tempfile.TemporaryDirectory() as tmp:
