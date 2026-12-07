@@ -8,7 +8,7 @@ from unittest import mock
 from trusted_network_registry.config import StaticEntryConfig
 from trusted_network_registry.discovery.static import render_static_entries
 from trusted_network_registry.publish import publish_once, render_tfvars
-from trusted_network_registry.registry import parse_timestamp
+from trusted_network_registry.registry import parse_timestamp, render_registry
 from trusted_network_registry.schema import SchemaError, validate_registry_document
 
 
@@ -16,6 +16,10 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class RegistryTests(unittest.TestCase):
+    def test_registry_rejects_naive_generation_time(self) -> None:
+        with self.assertRaisesRegex(ValueError, "timezone-aware"):
+            render_registry([], generated_at=datetime(2026, 5, 17))
+
     def test_timestamp_parser_rejects_date_only_value(self) -> None:
         with self.assertRaisesRegex(ValueError, "must include a UTC time and timezone"):
             parse_timestamp("2026-05-17Z")
