@@ -101,6 +101,21 @@ local_path = "registry.json"
                 self.assertEqual(payload["status"], "error")
                 self.assertIn(field, payload["error"])
 
+    def test_validate_config_reports_empty_non_table_sections_as_json(self) -> None:
+        for section in ("meraki", "publish"):
+            with self.subTest(section=section), tempfile.TemporaryDirectory() as tmp:
+                config_path = Path(tmp) / "publisher-config.toml"
+                config_path.write_text(f"{section} = []\n", encoding="utf-8")
+
+                result = _run_cli(["validate-config", str(config_path)])
+
+                self.assertEqual(result.exit_code, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(
+                    json.loads(result.stderr),
+                    {"status": "error", "error": f"{section} config must be an object"},
+                )
+
     def test_validate_config_does_not_echo_malformed_cidr(self) -> None:
         private_cidr = "10.23.45.67/not-a-prefix"
         with tempfile.TemporaryDirectory() as tmp:
