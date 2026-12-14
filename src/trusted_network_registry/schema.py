@@ -191,7 +191,7 @@ def validate_publisher_config(config: dict[str, Any]) -> None:
             raise SchemaError(f"static_entries[{index}].status must be active or inactive")
 
     meraki = config.get("meraki", {})
-    if meraki and not isinstance(meraki, dict):
+    if not isinstance(meraki, dict):
         raise SchemaError("meraki config must be an object")
     _reject_unknown(meraki, MERAKI_CONFIG_KEYS, "meraki config")
     enabled = meraki.get("enabled", False)
@@ -207,7 +207,7 @@ def validate_publisher_config(config: dict[str, Any]) -> None:
             )
 
     publish = config.get("publish", {})
-    if publish and not isinstance(publish, dict):
+    if not isinstance(publish, dict):
         raise SchemaError("publish config must be an object")
     _reject_unknown(publish, PUBLISH_CONFIG_KEYS, "publish config")
     target = publish.get("target", "local_file")
