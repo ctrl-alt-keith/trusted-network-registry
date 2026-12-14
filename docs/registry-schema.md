@@ -37,6 +37,12 @@ Each entry includes:
 - `source_ref`: generic operator-controlled reference.
 - `status`: `active` or `inactive`.
 
+The publisher emits `registry.generated_at`, `registry.valid_until`, and
+discovery timestamps in UTC with a trailing `Z` and whole-second precision.
+The `publish --generated-at` value must be a UTC timestamp ending in `Z`; the
+publisher rejects timestamps without a timezone and normalizes accepted values
+to UTC before rendering.
+
 Discovered entries may also include:
 
 - `observed_at`
