@@ -39,11 +39,16 @@ FORBIDDEN_TEXT_FIELD_RE = re.compile(
     re.MULTILINE,
 )
 IPV4_LITERAL_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b")
+IPV6_LITERAL_RE = re.compile(
+    r"(?<![0-9A-Za-z:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}"
+    r"(?:/\d{1,3})?(?![0-9A-Za-z:.])"
+)
 # RFC 5737 reserves these three IPv4 blocks for documentation.
 DOCUMENTATION_IPV4_NETWORKS = tuple(
     ipaddress.IPv4Network(value)
     for value in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
 )
+DOCUMENTATION_IPV6_NETWORK = ipaddress.IPv6Network("2001:db8::/32")
 
 
 def _contains_non_documentation_ipv4(text: str) -> bool:
@@ -57,6 +62,21 @@ def _contains_non_documentation_ipv4(text: str) -> bool:
             except ValueError:
                 continue
         if not any(network.subnet_of(documentation) for documentation in DOCUMENTATION_IPV4_NETWORKS):
+            return True
+    return False
+
+
+def _contains_non_documentation_ipv6(text: str) -> bool:
+    for match in IPV6_LITERAL_RE.finditer(text):
+        candidate = match.group(0)
+        try:
+            network = ipaddress.IPv6Network(candidate, strict=False)
+        except ValueError:
+            try:
+                network = ipaddress.IPv6Network(candidate.split("/", 1)[0])
+            except ValueError:
+                continue
+        if not network.subnet_of(DOCUMENTATION_IPV6_NETWORK):
             return True
     return False
 
@@ -81,6 +101,8 @@ def assert_public_safe_text(text: str, *, label: str = "text") -> None:
             problems.append(f"{label} contains unsafe-looking value")
     if _contains_non_documentation_ipv4(text):
         problems.append(f"{label} contains IPv4 outside documentation ranges")
+    if _contains_non_documentation_ipv6(text):
+        problems.append(f"{label} contains IPv6 outside documentation ranges")
     if problems:
         raise PublicSafetyError("; ".join(problems))
 
@@ -100,3 +122,5 @@ def _walk(value: Any, path: str, problems: list[str]) -> None:
                 problems.append(f"{path} contains unsafe-looking value")
         if _contains_non_documentation_ipv4(value):
             problems.append(f"{path} contains IPv4 outside documentation ranges")
+        if _contains_non_documentation_ipv6(value):
+            problems.append(f"{path} contains IPv6 outside documentation ranges")
