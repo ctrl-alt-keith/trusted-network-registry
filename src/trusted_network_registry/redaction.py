@@ -44,6 +44,7 @@ DOCUMENTATION_IPV4_NETWORKS = tuple(
     ipaddress.IPv4Network(value)
     for value in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
 )
+DOCUMENTATION_IPV6_NETWORK = ipaddress.IPv6Network("2001:db8::/32")
 
 
 def _contains_non_documentation_ipv4(text: str) -> bool:
@@ -59,6 +60,24 @@ def _contains_non_documentation_ipv4(text: str) -> bool:
         if not any(network.subnet_of(documentation) for documentation in DOCUMENTATION_IPV4_NETWORKS):
             return True
     return False
+
+
+def _unsafe_ipv6_scalar(value: str) -> bool:
+    candidate = value.strip()
+    try:
+        network = ipaddress.IPv6Network(candidate, strict=False)
+    except ValueError:
+        # A numeric but invalid mask on a whole IPv6 scalar is unsafe even
+        # when its address falls in the documentation range.
+        address, slash, prefix = candidate.partition("/")
+        if not slash or not prefix.isdecimal():
+            return False
+        try:
+            ipaddress.IPv6Address(address)
+        except ValueError:
+            return False
+        return True
+    return not network.subnet_of(DOCUMENTATION_IPV6_NETWORK)
 
 
 def assert_public_safe_document(document: Any) -> None:
@@ -100,3 +119,5 @@ def _walk(value: Any, path: str, problems: list[str]) -> None:
                 problems.append(f"{path} contains unsafe-looking value")
         if _contains_non_documentation_ipv4(value):
             problems.append(f"{path} contains IPv4 outside documentation ranges")
+        if _unsafe_ipv6_scalar(value):
+            problems.append(f"{path} contains non-documentation IPv6 or an invalid prefix")

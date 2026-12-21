@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import tomllib
 import unittest
 
 from trusted_network_registry.redaction import (
@@ -47,6 +48,46 @@ class PublicSafetyTests(unittest.TestCase):
         assert_public_safe_document({"cidr": "198.51.100.42/32"})
         assert_public_safe_text('cidr = "203.0.113.0/24"')
 
+    def test_ipv6_whole_structured_values(self) -> None:
+        unsafe = (
+            "2606:4700:4700::1111",
+            "fd00::1/128",
+            "fe80::1%eth0",
+            "::",
+            "::/0",
+            "2606:4700:4700:0:0:0:0:1111",
+            "2606:4700:4700::192.0.2.1",
+            "2001:db8::1/16",
+            "2001:db8::1/129",
+            "fd00::1/129",
+        )
+        for value in unsafe:
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(PublicSafetyError, "IPv6"):
+                    assert_public_safe_document({"nested": [{"address": f"  {value}  "}]})
+
+        safe = (
+            "2001:db8::1",
+            "2001:db8:100::/64",
+            "2001:0db8:0000:0000:0000:0000:0000:0001/128",
+            "2001:db8::192.0.2.1",
+            "2001:db8::1%eth0",
+            "10:30:00",
+            "00:11:22:33:44:55",
+            "foo :: Int",
+            "Resolver is 2606:4700::1111.",
+            "ssh://fd00::1",
+            "2001:db8::1/2606:4700::1111",
+        )
+        for value in safe:
+            with self.subTest(value=value):
+                assert_public_safe_document({"nested": [{"note": f"  {value}  "}]})
+
+    def test_ipv6_text_is_outside_structured_value_check(self) -> None:
+        assert_public_safe_text('cidr = "fd00::1"')
+        assert_public_safe_text('cidr = "2001:db8::1"')
+        assert_public_safe_text('note = "Resolver is fd00::1."')
+
     def test_operator_example_text_files_are_public_safe(self) -> None:
         for path in [
             ROOT / "examples/publisher-config.example.toml",
@@ -55,7 +96,15 @@ class PublicSafetyTests(unittest.TestCase):
             ROOT / "deploy/synology/publisher.env.example",
         ]:
             with self.subTest(path=path.name):
-                assert_public_safe_text(path.read_text(encoding="utf-8"), label=str(path))
+                text = path.read_text(encoding="utf-8")
+                assert_public_safe_text(text, label=str(path))
+                if path.suffix == ".toml":
+                    assert_public_safe_document(tomllib.loads(text))
+
+    def test_toml_example_checks_structured_ipv6_values(self) -> None:
+        document = tomllib.loads('[[entries]]\ncidr = "fd00::1"\n')
+        with self.assertRaisesRegex(PublicSafetyError, "IPv6"):
+            assert_public_safe_document(document)
 
     def test_text_check_rejects_provider_identifiers_and_private_urls(self) -> None:
         with self.assertRaises(PublicSafetyError):

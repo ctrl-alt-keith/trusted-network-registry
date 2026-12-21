@@ -22,7 +22,7 @@
             "protocol": "ipv6",
             "assignmentMode": "dynamic",
             "address": "2001:db8:100::10",
-            "gateway": "fe80::1",
+            "gateway": "2001:db8:100::1",
             "public": {
               "address": "2001:db8::10"
             }
