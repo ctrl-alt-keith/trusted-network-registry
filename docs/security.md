@@ -8,6 +8,10 @@ IPv4 and IPv6 payloads should be private by default.
 
 - Examples use only documentation IP ranges, including `2001:db8::/32` for
   IPv6.
+- The example scanner treats colon-separated text that parses as IPv6 as an
+  address, even if it could also represent another identifier. Use unambiguous
+  placeholders for non-IP example values. The check covers its listed examples
+  and fixtures, not every repository file.
 - Example URLs may use only the literal hosts `example.com` or `localhost`;
   look-alike suffixes and userinfo do not qualify.
 - Do not commit real home IPs, provider identifiers, private URLs, internal

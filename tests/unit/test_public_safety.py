@@ -67,6 +67,14 @@ class PublicSafetyTests(unittest.TestCase):
             "2606:4700:4700::192.0.2.1",
             "[2606:4700::1111]:443",
             "2606:4700:4700:0:0:0:0:1111/128",
+            "1:2:3:4:5:6:7::",
+            "::2:3:4:5:6:7:8",
+            "host.2606:4700:4700:1:2:3:4:5",
+            "2606:4700::1111.Next",
+            "::/0",
+            "2606:4700::1111/129",
+            # Eight colon-separated octets are also a valid IPv6 literal.
+            "00:11:22:33:44:55:66:77",
         ):
             with self.subTest(text=text):
                 with self.assertRaisesRegex(PublicSafetyError, "IPv6 outside documentation ranges"):
@@ -74,9 +82,17 @@ class PublicSafetyTests(unittest.TestCase):
                 with self.assertRaisesRegex(PublicSafetyError, "IPv6 outside documentation ranges"):
                     assert_public_safe_document({"note": text})
 
-        for text in ("10:30:00", "00:11:22:33:44:55", "See 2001:db8::1."):
+        for text in (
+            "10:30:00",
+            "00:11:22:33:44:55",
+            "See 2001:db8::1.",
+            "[2001:db8::1]:443",
+            "2001:db8::192.0.2.1",
+            "foo :: Int",
+        ):
             with self.subTest(text=text):
                 assert_public_safe_text(text)
+                assert_public_safe_document({"note": text})
 
     def test_operator_example_text_files_are_public_safe(self) -> None:
         for path in [

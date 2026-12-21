@@ -39,11 +39,7 @@ FORBIDDEN_TEXT_FIELD_RE = re.compile(
     re.MULTILINE,
 )
 IPV4_LITERAL_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b")
-IPV6_LITERAL_RE = re.compile(
-    r"(?<![0-9A-Za-z.])(?:[0-9A-Fa-f]{0,4}:){2,7}"
-    r"(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9A-Fa-f]{0,4})"
-    r"(?:/\d{1,3})?(?![0-9A-Za-z]|[.:][0-9A-Za-z])"
-)
+IPV6_TOKEN_RE = re.compile(r"[A-Za-z0-9:.%/]+")
 # RFC 5737 reserves these three IPv4 blocks for documentation.
 DOCUMENTATION_IPV4_NETWORKS = tuple(
     ipaddress.IPv4Network(value)
@@ -68,18 +64,43 @@ def _contains_non_documentation_ipv4(text: str) -> bool:
 
 
 def _contains_non_documentation_ipv6(text: str) -> bool:
-    for match in IPV6_LITERAL_RE.finditer(text):
-        candidate = match.group(0)
-        try:
-            network = ipaddress.IPv6Network(candidate, strict=False)
-        except ValueError:
-            try:
-                network = ipaddress.IPv6Network(candidate.rstrip(":").split("/", 1)[0])
-            except ValueError:
+    for match in IPV6_TOKEN_RE.finditer(text):
+        token = match.group(0)
+        if ":" not in token:
+            continue
+        # A label may precede an address with ':' or '.', and sentence
+        # punctuation may follow it. Parse the longest candidate at each edge
+        # so a documentation address is not rejected for an internal suffix.
+        starts = [0] + [index + 1 for index, char in enumerate(token) if char in ":."]
+        ends = [len(token)] + [index for index, char in enumerate(token) if char in ":."]
+        consumed_until = 0
+        for start in starts:
+            if start < consumed_until:
                 continue
-        if not network.subnet_of(DOCUMENTATION_IPV6_NETWORK):
-            return True
+            for end in sorted((end for end in ends if end > start), reverse=True):
+                network = _ipv6_network(token[start:end])
+                if network is None:
+                    continue
+                if not network.subnet_of(DOCUMENTATION_IPV6_NETWORK):
+                    return True
+                consumed_until = end
+                break
     return False
+
+
+def _ipv6_network(candidate: str) -> ipaddress.IPv6Network | None:
+    if ":" not in candidate or not any(char in "0123456789abcdefABCDEF" for char in candidate):
+        return None
+    try:
+        return ipaddress.IPv6Network(candidate, strict=False)
+    except ValueError:
+        if "/" not in candidate:
+            return None
+        # An invalid CIDR suffix must not hide a valid real address.
+        try:
+            return ipaddress.IPv6Network(candidate.split("/", 1)[0] + "/128")
+        except ValueError:
+            return None
 
 
 def assert_public_safe_document(document: Any) -> None:
