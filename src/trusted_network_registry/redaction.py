@@ -39,7 +39,6 @@ FORBIDDEN_TEXT_FIELD_RE = re.compile(
     re.MULTILINE,
 )
 IPV4_LITERAL_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b")
-IPV6_TOKEN_RE = re.compile(r"[A-Za-z0-9:.%/]+")
 # RFC 5737 reserves these three IPv4 blocks for documentation.
 DOCUMENTATION_IPV4_NETWORKS = tuple(
     ipaddress.IPv4Network(value)
@@ -63,44 +62,22 @@ def _contains_non_documentation_ipv4(text: str) -> bool:
     return False
 
 
-def _contains_non_documentation_ipv6(text: str) -> bool:
-    for match in IPV6_TOKEN_RE.finditer(text):
-        token = match.group(0)
-        if ":" not in token:
-            continue
-        # A label may precede an address with ':' or '.', and sentence
-        # punctuation may follow it. Parse the longest candidate at each edge
-        # so a documentation address is not rejected for an internal suffix.
-        starts = [0] + [index + 1 for index, char in enumerate(token) if char in ":."]
-        ends = [len(token)] + [index for index, char in enumerate(token) if char in ":."]
-        consumed_until = 0
-        for start in starts:
-            if start < consumed_until:
-                continue
-            for end in sorted((end for end in ends if end > start), reverse=True):
-                network = _ipv6_network(token[start:end])
-                if network is None:
-                    continue
-                if not network.subnet_of(DOCUMENTATION_IPV6_NETWORK):
-                    return True
-                consumed_until = end
-                break
-    return False
-
-
-def _ipv6_network(candidate: str) -> ipaddress.IPv6Network | None:
-    if ":" not in candidate or not any(char in "0123456789abcdefABCDEF" for char in candidate):
-        return None
+def _unsafe_ipv6_scalar(value: str) -> bool:
+    candidate = value.strip()
     try:
-        return ipaddress.IPv6Network(candidate, strict=False)
+        network = ipaddress.IPv6Network(candidate, strict=False)
     except ValueError:
-        if "/" not in candidate:
-            return None
-        # An invalid CIDR suffix must not hide a valid real address.
+        # A numeric but invalid mask on a whole IPv6 scalar is unsafe even
+        # when its address falls in the documentation range.
+        address, slash, prefix = candidate.partition("/")
+        if not slash or not prefix.isdecimal():
+            return False
         try:
-            return ipaddress.IPv6Network(candidate.split("/", 1)[0] + "/128")
+            ipaddress.IPv6Address(address)
         except ValueError:
-            return None
+            return False
+        return True
+    return not network.subnet_of(DOCUMENTATION_IPV6_NETWORK)
 
 
 def assert_public_safe_document(document: Any) -> None:
@@ -123,8 +100,6 @@ def assert_public_safe_text(text: str, *, label: str = "text") -> None:
             problems.append(f"{label} contains unsafe-looking value")
     if _contains_non_documentation_ipv4(text):
         problems.append(f"{label} contains IPv4 outside documentation ranges")
-    if _contains_non_documentation_ipv6(text):
-        problems.append(f"{label} contains IPv6 outside documentation ranges")
     if problems:
         raise PublicSafetyError("; ".join(problems))
 
@@ -144,5 +119,5 @@ def _walk(value: Any, path: str, problems: list[str]) -> None:
                 problems.append(f"{path} contains unsafe-looking value")
         if _contains_non_documentation_ipv4(value):
             problems.append(f"{path} contains IPv4 outside documentation ranges")
-        if _contains_non_documentation_ipv6(value):
-            problems.append(f"{path} contains IPv6 outside documentation ranges")
+        if _unsafe_ipv6_scalar(value):
+            problems.append(f"{path} contains non-documentation IPv6 or an invalid prefix")

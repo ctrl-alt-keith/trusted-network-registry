@@ -8,10 +8,14 @@ IPv4 and IPv6 payloads should be private by default.
 
 - Examples use only documentation IP ranges, including `2001:db8::/32` for
   IPv6.
-- The example scanner treats colon-separated text that parses as IPv6 as an
-  address, even if it could also represent another identifier. Use unambiguous
-  placeholders for non-IP example values. The check covers its listed examples
-  and fixtures, not every repository file.
+- The local check parses the listed JSON examples and sanitized fixtures, and
+  the checked operator TOML examples. It examines whole trimmed string values
+  for IPv6 addresses and CIDRs, including `::`, and rejects values outside
+  `2001:db8::/32` or with an invalid numeric prefix length. A string that also
+  represents another identifier can therefore be rejected if it parses as IPv6.
+  IPv6 embedded in prose, URLs, slash-separated values, or other arbitrary
+  text is outside this check's IPv6 guarantee. Other public-safety checks may
+  still reject those strings. This check does not cover every repository file.
 - Example URLs may use only the literal hosts `example.com` or `localhost`;
   look-alike suffixes and userinfo do not qualify.
 - Do not commit real home IPs, provider identifiers, private URLs, internal
