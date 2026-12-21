@@ -40,8 +40,9 @@ FORBIDDEN_TEXT_FIELD_RE = re.compile(
 )
 IPV4_LITERAL_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b")
 IPV6_LITERAL_RE = re.compile(
-    r"(?<![0-9A-Za-z:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}"
-    r"(?:/\d{1,3})?(?![0-9A-Za-z:.])"
+    r"(?<![0-9A-Za-z.])(?:[0-9A-Fa-f]{0,4}:){2,7}"
+    r"(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9A-Fa-f]{0,4})"
+    r"(?:/\d{1,3})?(?![0-9A-Za-z]|[.:][0-9A-Za-z])"
 )
 # RFC 5737 reserves these three IPv4 blocks for documentation.
 DOCUMENTATION_IPV4_NETWORKS = tuple(
@@ -73,7 +74,7 @@ def _contains_non_documentation_ipv6(text: str) -> bool:
             network = ipaddress.IPv6Network(candidate, strict=False)
         except ValueError:
             try:
-                network = ipaddress.IPv6Network(candidate.split("/", 1)[0])
+                network = ipaddress.IPv6Network(candidate.rstrip(":").split("/", 1)[0])
             except ValueError:
                 continue
         if not network.subnet_of(DOCUMENTATION_IPV6_NETWORK):

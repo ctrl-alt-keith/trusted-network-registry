@@ -58,6 +58,26 @@ class PublicSafetyTests(unittest.TestCase):
         assert_public_safe_document({"cidr": "2001:db8:100::/64"})
         assert_public_safe_text('cidr = "2001:db8::10/128"')
 
+    def test_rejects_ipv6_embedded_in_ordinary_example_text(self) -> None:
+        for text in (
+            "dns:2606:4700::1111",
+            "ipv6:fd00::1",
+            "Resolver is 2606:4700:4700::1111.",
+            "2606:4700::1111: ok",
+            "2606:4700:4700::192.0.2.1",
+            "[2606:4700::1111]:443",
+            "2606:4700:4700:0:0:0:0:1111/128",
+        ):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(PublicSafetyError, "IPv6 outside documentation ranges"):
+                    assert_public_safe_text(text)
+                with self.assertRaisesRegex(PublicSafetyError, "IPv6 outside documentation ranges"):
+                    assert_public_safe_document({"note": text})
+
+        for text in ("10:30:00", "00:11:22:33:44:55", "See 2001:db8::1."):
+            with self.subTest(text=text):
+                assert_public_safe_text(text)
+
     def test_operator_example_text_files_are_public_safe(self) -> None:
         for path in [
             ROOT / "examples/publisher-config.example.toml",
