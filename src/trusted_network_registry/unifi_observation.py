@@ -32,6 +32,10 @@ class ObservationError(ValueError):
     """The observation could not be collected, transported, or verified."""
 
 
+class ObservationIneligible(ObservationError):
+    """A well-formed, matching observation cannot supply a usable route."""
+
+
 @dataclass(frozen=True, repr=False)
 class ObservationConfig:
     source: UniFiWANSource
@@ -136,7 +140,7 @@ def verify_observation(body: bytes, config: ObservationConfig, now: datetime) ->
     except (ValueError, TypeError, RecursionError):
         raise ObservationError("malformed observation JSON") from None
     if current_wan_assignment(assignment, source=config.source, now=now) is None:
-        raise ObservationError("observation is stale or IPv4 is ineligible")
+        raise ObservationIneligible("observation is stale or IPv4 is ineligible")
     return assignment
 
 

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import ipaddress
 from urllib.parse import urlparse
 from typing import Any
+
+from .discovery.unifi import _is_public_unicast
 
 
 class SchemaError(ValueError):
@@ -25,7 +27,9 @@ ENTRY_REQUIRED = {
 }
 ADDRESS_FAMILIES = {"ipv4", "ipv6"}
 ENTRY_KINDS = {"static", "discovered"}
-SOURCE_TYPES = {"config", "meraki_uplink_addresses"}
+UNIFI_SOURCE = "unifi_wan_assignment"
+UNIFI_ENTRY_ID = "unifi-wan2"
+SOURCE_TYPES = {"config", "meraki_uplink_addresses", UNIFI_SOURCE}
 ENTRY_STATUSES = {"active", "inactive"}
 PUBLISH_TARGETS = {"local_file", "object_storage"}
 UNIVERSAL_CIDRS = {"0.0.0.0/0", "::/0"}
@@ -132,14 +136,28 @@ def validate_registry_document(document: dict[str, Any]) -> None:
             raise SchemaError(
                 f"entries[{index}].source_type must be config for static entries"
             )
-        if kind == "discovered" and entry["source_type"] != "meraki_uplink_addresses":
+        if kind == "discovered" and entry["source_type"] == "config":
             raise SchemaError(
-                f"entries[{index}].source_type must be meraki_uplink_addresses "
-                "for discovered entries"
+                f"entries[{index}].source_type must identify a discovery source"
             )
+        if entry["source_type"] == UNIFI_SOURCE:
+            if (entry_id != UNIFI_ENTRY_ID or entry["source_ref"] != "wan2"
+                or entry["status"] != "active" or network.version != 4 or network.prefixlen != 32
+                or not _is_public_unicast(network.network_address)):
+                raise SchemaError("UniFi discovery requires the active WAN2 public IPv4 host slot")
+            if set(timestamps) != {"observed_at", "expires_at"}:
+                raise SchemaError("UniFi discovery requires acquisition and expiry timestamps")
+            observed, expires = timestamps["observed_at"], timestamps["expires_at"]
+            if not (observed <= generated_at < valid_until <= expires <= observed + timedelta(minutes=5)):
+                raise SchemaError("UniFi observation must bound the registry validity window")
         _non_empty_string(entry["source_ref"], f"entries[{index}].source_ref")
         if not isinstance(entry["status"], str) or entry["status"] not in ENTRY_STATUSES:
             raise SchemaError(f"entries[{index}].status must be active or inactive")
+
+    if any(entry["source_type"] == UNIFI_SOURCE for entry in entries) and any(
+        entry["kind"] == "discovered" and entry["source_type"] != UNIFI_SOURCE for entry in entries
+    ):
+        raise SchemaError("UniFi WAN2 and other WAN discovery sources cannot share a registry")
 
     summary = document["summary"]
     if not isinstance(summary, dict):
