@@ -1,0 +1,19 @@
+[source]
+network_version = "0.0.0"
+site = "example"
+device_mac = "02:00:00:00:00:01"
+wan_id = "WAN2"
+wan_port = 2
+interface_name = "example-secondary"
+engine_id = "8000000001"
+
+[ingress]
+endpoint_url = "https://example.com"
+region = "example-region"
+bucket = "example-observations"
+authoritative_bucket = "example-registry"
+
+# On the NAS only, uncomment and replace the documentation address with the
+# approved private gateway management IPv4.
+# [poll]
+# gateway_ipv4 = "192.0.2.1"

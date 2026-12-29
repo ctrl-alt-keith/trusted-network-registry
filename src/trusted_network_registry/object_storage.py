@@ -101,6 +101,8 @@ def create_s3_client(
     secret_access_key: str,
     endpoint_url: str,
     region: str,
+    *,
+    bounded: bool = False,
 ) -> S3Client:
     try:
         import boto3
@@ -110,13 +112,17 @@ def create_s3_client(
             "object storage upload requires the boto3 package"
         ) from exc
 
+    options: dict[str, Any] = {"signature_version": "s3v4"}
+    if bounded:
+        options.update(connect_timeout=2, read_timeout=3, retries={"total_max_attempts": 1},
+                       s3={"addressing_style": "path"})
     return boto3.client(
         "s3",
         aws_access_key_id=access_key_id,
         aws_secret_access_key=secret_access_key,
         endpoint_url=endpoint_url,
         region_name=region,
-        config=Config(signature_version="s3v4"),
+        config=Config(**options),
     )
 
 

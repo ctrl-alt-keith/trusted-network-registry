@@ -1,0 +1,56 @@
+# UniFi WAN observation on Synology
+
+Pin the gateway's SNMP engine ID and the verified WAN2 interface name in
+private config. The other source fields
+bind that management poll to the separately qualified UniFi WAN identity.
+Use the model-compatible Container Manager or Docker package for the installed
+DSM. Build the observer image with `docker build --build-arg NAS_OBSERVER=1
+-t trusted-network-nas-observer:local .` on the intended architecture. Copy
+the observer examples from `deploy/synology` to a private project directory.
+Set `[poll].gateway_ipv4` on the NAS only. Give the non-root container read
+access to just that config. Place the SNMPv3
+and observation upload credentials in its private runtime environment file.
+
+The poller requires SHA and AES-128 SNMPv3 `authPriv` on one private management
+IPv4 and UDP 161. It walks only the IF-MIB name column and the IP-MIB IPv4
+interface-index subtree. Each has a 64-row limit and the poll has a ten-second
+deadline. It resolves the expected name on every poll and confirms the
+selected address, interface association, link state, and address status in an
+exact GET. A timeout, incomplete table, ambiguous assignment, or ineligible
+IPv4 produces no ingress write. Requalify the logical WAN binding after a
+port remap or gateway replacement. [UniFi SNMP](https://help.ui.com/hc/en-us/articles/33502980942615-SNMP-Monitoring-in-UniFi-Network) · [IF-MIB](https://www.rfc-editor.org/rfc/rfc2863) · [IP-MIB](https://www.rfc-editor.org/rfc/rfc4293)
+
+Use one private observation bucket with a NAS key limited to that bucket.
+The NAS issues one HTTPS PUT of `wan2-observation.json`. Keep it separate
+from the authoritative registry bucket and its credentials. The Cloud
+reader runs `trusted-network-registry verify-unifi-observation --config
+<private-reader-config>` using the same source pin, no `[poll]` section, and
+a separate read-only key for the observation bucket. It reads one bounded
+object and checks the pin, IPv4 eligibility, acquisition duration, and the
+five-minute window from the original UTC poll start. Keep both clocks
+synchronized. GET time and overwrites
+cannot refresh the observation. Neither observation command publishes a
+registry or writes an ACL. [Object Storage access keys](https://techdocs.akamai.com/cloud-computing/docs/manage-access-keys)
+
+## Staffed qualification
+
+1. Read the exact DSM and package versions, storage headroom, and current
+   private ingress policy. Determine which adopted devices would receive
+   site-level SNMP settings. Verify how to restrict effective UDP 161 reachability
+   to the approved NAS and gateway before enabling SNMP. Stop if scope cannot
+   be confined, including same-segment access.
+2. Under a separate approval, read `SNMP-FRAMEWORK-MIB::snmpEngineID.0` via
+   `authPriv` on the independently identified management target. Pin the
+   authenticated engine and check one poll against the dashboard. Confirm WAN2
+   mapping, one public IPv4, and WAN1 exclusion. Stop on missing MIB rows or
+   unexpected listeners. Restore the prior SNMP state when the canary ends.
+3. With separately approved ingress-only credentials, test one Put/Get pair.
+   Verify the NAS key lacks authoritative registry access and the reader cannot
+   write ingress. Test expiry and failed reads. Verify the combined no-write
+   [preservation preview](https://github.com/ctrl-alt-keith/linode-image-lab/blob/main/docs/trusted-registry-acl-sync.md#previewing-route-preservation)
+   against the fresh provider baseline before proposing registry publication or
+   ACL execution.
+
+The registry publisher still requires a later input integration and provenance
+update. Keep the [trusted-network publisher and writers](https://github.com/ctrl-alt-keith/lke-image-lab/blob/main/docs/trusted-network-operations.md)
+held during qualification.

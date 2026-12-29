@@ -12,6 +12,7 @@ from .discovery.meraki import MerakiDiscoveryError
 from .object_storage import ObjectStorageError, ObjectStorageUploadResult
 from .publish import publish_once
 from .schema import SchemaError, validate_registry_document
+from .unifi_observation import load_observation_config, read_current_observation, submit_observation
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -34,6 +35,13 @@ def build_parser() -> argparse.ArgumentParser:
         "validate-config", help="validate a publisher TOML file"
     )
     validate_config.add_argument("path", type=Path)
+
+    observe = subcommands.add_parser("observe-unifi", help="send one private UniFi observation")
+    observe.add_argument("--once", action="store_true", required=True)
+    observe.add_argument("--config", required=True, type=Path)
+
+    verify = subcommands.add_parser("verify-unifi-observation", help="read and verify one UniFi observation")
+    verify.add_argument("--config", required=True, type=Path)
     return parser
 
 
@@ -77,6 +85,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "validate-config":
             load_publisher_config(args.path)
             print(json.dumps({"status": "valid", "path": str(args.path)}))
+            return 0
+        if args.command == "observe-unifi":
+            submit_observation(load_observation_config(args.config))
+            print(json.dumps({"status": "observation_uploaded"}))
+            return 0
+        if args.command == "verify-unifi-observation":
+            read_current_observation(load_observation_config(args.config))
+            print(json.dumps({"status": "observation_verified"}))
             return 0
     except (
         OSError,

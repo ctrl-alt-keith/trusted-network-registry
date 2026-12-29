@@ -14,6 +14,9 @@ dependencies = [
     "boto3>=1.35.99,<1.45",
 ]
 
+[project.optional-dependencies]
+nas-observer = ["pysnmp>=7.1.38,<7.2", "cryptography>=43"]
+
 [project.scripts]
 trusted-network-registry = "trusted_network_registry.cli:main"
 
