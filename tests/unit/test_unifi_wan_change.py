@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from trusted_network_registry.discovery.unifi import (
+    WAN_EVENT_CLOCK_SKEW,
     WAN_OBSERVATION_WINDOW,
     UniFiWANAssignment,
     UniFiWANEventError,
@@ -19,7 +20,7 @@ from trusted_network_registry.redaction import assert_public_safe_text
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/sanitized/unifi-wan-change.example.cef"
 EVENT = FIXTURE.read_text(encoding="utf-8")
 OBSERVED = datetime(2026, 5, 17, 0, 0, 0, 148000, tzinfo=timezone.utc)
-SOURCE = UniFiWANSource("11.1.65", "Example Site", "02:00:00:00:00:01", "WAN2", 7)
+SOURCE = UniFiWANSource("11.1.65", "Example Site", "02:00:00:00:00:01", "WAN2", 12)
 
 
 class UniFiWANChangeTests(unittest.TestCase):
@@ -44,7 +45,7 @@ class UniFiWANChangeTests(unittest.TestCase):
 
     def test_valid_cef_escape_does_not_look_like_a_field(self) -> None:
         line = EVENT.replace("Example Site", r"Example Site\=Lab")
-        source = UniFiWANSource("11.1.65", "Example Site=Lab", "02:00:00:00:00:01", "WAN2", 7)
+        source = replace(SOURCE, site="Example Site=Lab")
         self.assertEqual(parse_wan_change(line, source=source, now=OBSERVED).observed_at, OBSERVED)
 
     def test_rejects_events_for_other_headers_or_sources(self) -> None:
@@ -54,7 +55,7 @@ class UniFiWANChangeTests(unittest.TestCase):
             ("Example Site", "Other Site"),
             ("02:00:00:00:00:01", "02:00:00:00:00:02"),
             ("UNIFIwanId=WAN2", "UNIFIwanId=WAN1"),
-            ("UNIFIwanPort=7", "UNIFIwanPort=6"),
+            ("UNIFIwanPort=12", "UNIFIwanPort=6"),
         ):
             with self.subTest(field=old), self.assertRaises(UniFiWANEventError):
                 parse_wan_change(EVENT.replace(old, new), source=SOURCE, now=OBSERVED)
@@ -78,7 +79,7 @@ class UniFiWANChangeTests(unittest.TestCase):
 
     def test_rejects_future_and_stale_replayed_events(self) -> None:
         for current_time in (
-            OBSERVED - timedelta(milliseconds=1),
+            OBSERVED - WAN_EVENT_CLOCK_SKEW - timedelta(milliseconds=1),
             OBSERVED + WAN_OBSERVATION_WINDOW,
             OBSERVED + timedelta(days=1),
             OBSERVED.replace(tzinfo=None),
@@ -121,6 +122,15 @@ class UniFiWANAssignmentTests(unittest.TestCase):
         accepted = current_wan_assignment(current, source=SOURCE, now=now, changes=[newer, self.change])
         self.assertIs(accepted, current)
         self.assertEqual(accepted.expires_at, now + WAN_OBSERVATION_WINDOW)
+
+    @patch("trusted_network_registry.discovery.unifi._is_public_unicast", return_value=True)
+    def test_small_clock_offsets_conservatively_invalidate_the_assignment(self, _public_unicast) -> None:
+        for delta in (-WAN_EVENT_CLOCK_SKEW, WAN_EVENT_CLOCK_SKEW):
+            with self.subTest(delta=delta):
+                read_at = OBSERVED + delta
+                assignment = replace(self.assignment, observed_at=read_at)
+                change = parse_wan_change(EVENT, source=SOURCE, now=read_at)
+                self.assertIsNone(current_wan_assignment(assignment, source=SOURCE, now=read_at, changes=[change]))
 
     @patch("trusted_network_registry.discovery.unifi._is_public_unicast", return_value=True)
     def test_rejects_wrong_wan_offline_and_future_current_state(self, _public_unicast) -> None:

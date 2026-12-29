@@ -12,6 +12,7 @@ from ..registry import parse_timestamp
 
 
 WAN_OBSERVATION_WINDOW = timedelta(minutes=5)
+WAN_EVENT_CLOCK_SKEW = timedelta(seconds=5)
 _FIELD = re.compile(r"(?:^| )([A-Za-z][A-Za-z0-9]*)=")
 _ESCAPED_VALUE = re.compile(r"(\\[\\=nr])")
 _ESCAPES = {r"\\": "\\", r"\=": "=", r"\n": "\n", r"\r": "\r"}
@@ -71,7 +72,10 @@ def current_wan_assignment(
         or not _within_window(assignment.observed_at, timestamp)
     ):
         return None
-    if any(event.source == source and event.observed_at >= assignment.observed_at for event in changes):
+    if any(
+        event.source == source and assignment.observed_at - event.observed_at <= WAN_EVENT_CLOCK_SKEW
+        for event in changes
+    ):
         return None
     return assignment
 
@@ -112,7 +116,10 @@ def parse_wan_change(
         raise UniFiWANEventError("missing or invalid UniFi WAN change values") from None
 
     timestamp = now if now is not None else datetime.now(timezone.utc)
-    if not _within_window(observed_at, timestamp):
+    if (
+        timestamp.utcoffset() is None
+        or not -WAN_EVENT_CLOCK_SKEW <= timestamp - observed_at < WAN_OBSERVATION_WINDOW
+    ):
         raise UniFiWANEventError("UniFi WAN change event is outside its observation window")
     if current == prior:
         raise UniFiWANEventError("UniFi WAN change event contains identical addresses")

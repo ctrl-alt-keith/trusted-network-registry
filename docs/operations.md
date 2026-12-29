@@ -52,10 +52,12 @@ private. A change event can invalidate an older observation, including a
 transition to CGNAT. It cannot establish or renew the current assignment.
 
 Use `current_wan_assignment` with a separate authenticated read of the exact
-WAN's current address and online state. The five-minute window starts at that
-read. On restart, collect a new assignment before proposing a route. On expiry
-or a newer change, stop proposing the previous route and have the authorized
-consumer handle withdrawal. The adapter has no network client or publish path.
+WAN's current address and online state. Start its five-minute window when the
+read begins. Keep sender and reader clocks synchronized within five seconds.
+The change check uses that skew bound only to invalidate an observation.
+On restart, collect a new assignment before proposing a route. On expiry, a
+newer change, or an unreadable change signal attributed to the pinned source,
+stop proposing the previous route. The authorized consumer owns withdrawal.
 
 UniFi documents CEF export and Alarm Manager webhooks. Before configuring
 delivery, verify the exact WAN change event is selectable and preserves the
