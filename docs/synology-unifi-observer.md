@@ -32,6 +32,33 @@ synchronized. GET time and overwrites
 cannot refresh the observation. Neither observation command publishes a
 registry or writes an ACL. [Object Storage access keys](https://techdocs.akamai.com/cloud-computing/docs/manage-access-keys)
 
+## Observation object encryption
+
+[Akamai's endpoint matrix](https://techdocs.akamai.com/cloud-computing/docs/endpoint-types)
+documents default SSE-S3 for E2/E3 and per-object SSE-C for E0 through E3.
+For SSE-C, set `ingress.sse_c_key_file` on both the NAS and Cloud verifier to
+an absolute path to a runtime-owned, mode-0400 regular file. Each file holds
+the same canonical Base64 representation of a randomly generated 32-byte
+AES key, with an optional final LF. Supply it through approved protected
+runtime file delivery, separate from the bucket access keys. Keep HTTP/SDK
+debug logging off and use the exact provider HTTPS endpoint. TLS and the
+private bucket ACL protect transport and access respectively.
+
+Confirm both runtime configurations include the key-file setting before an
+encrypted capture. A configuration without that setting requests ordinary
+S3 transport.
+
+The capture and verifier require the provider to echo AES256 and the key
+checksum for their respective requests. Treat an unconfirmed PUT as
+uncertain and reconcile before any repeat. Verify one authorized GET with the
+intended key and issue a separate read-only GET without the SSE-C headers to
+the same object with the same reader authorization. Inspect only the HTTP
+status and whether the provider's error identifies missing SSE-C headers.
+A generic denial or absence does not establish key enforcement. Keep the
+original five-minute observation clock during qualification. Retain the key
+through verification and destroy its runtime copies when the temporary
+observation is removed.
+
 ## Staffed qualification
 
 1. Read the exact DSM and package versions, storage headroom, and current

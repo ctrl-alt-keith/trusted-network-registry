@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
+import hashlib
 from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
 import re
+import stat
 import tomllib
 from typing import Any
 from urllib.parse import urlsplit
@@ -41,6 +44,7 @@ class ObservationConfig:
     endpoint: str
     region: str
     gateway: IPv4Address | None
+    sse_c_key_file: Path | None = None
 
     def pin(self) -> dict[str, Any]:
         return {**asdict(self.source), "interface_name": self.interface_name, "engine_id": self.engine_id.hex()}
@@ -67,7 +71,8 @@ def load_observation_config(path: Path) -> ObservationConfig:
             raise ObservationError("invalid UniFi source pin")
         source = UniFiWANSource(**{key: pin[key] for key in SOURCE_FIELDS})
 
-        ingress = _keys(config["ingress"], {"endpoint_url", "region", "bucket", "authoritative_bucket"})
+        ingress = _keys(config["ingress"], {"endpoint_url", "region", "bucket", "authoritative_bucket"},
+                        frozenset({"sse_c_key_file"}))
         if any(not isinstance(value, str) for value in ingress.values()):
             raise ObservationError("invalid observation ingress settings")
         endpoint = urlsplit(ingress["endpoint_url"])
@@ -82,6 +87,12 @@ def load_observation_config(path: Path) -> ObservationConfig:
         ):
             raise ObservationError("observation bucket must be separate at a valid HTTPS endpoint")
 
+        key_file = None
+        if "sse_c_key_file" in ingress:
+            key_file = Path(ingress["sse_c_key_file"])
+            if not key_file.is_absolute():
+                raise ObservationError("observation SSE-C key file must use an absolute path")
+
         gateway = None
         if "poll" in config:
             poll = _keys(config["poll"], {"gateway_ipv4"})
@@ -92,7 +103,7 @@ def load_observation_config(path: Path) -> ObservationConfig:
                 raise ObservationError("gateway must be a private management IPv4")
 
         return ObservationConfig(source, pin["interface_name"], bytes.fromhex(pin["engine_id"]),
-                                 ingress["bucket"], ingress["endpoint_url"], ingress["region"], gateway)
+                                 ingress["bucket"], ingress["endpoint_url"], ingress["region"], gateway, key_file)
     except ObservationError:
         raise
     except (OSError, TypeError, ValueError):
@@ -147,25 +158,74 @@ def _value(environ: Mapping[str, str], name: str) -> str:
     return result
 
 
-def _ingress_client(config: ObservationConfig, environ: Mapping[str, str]) -> Any:
+def _ingress_client(config: ObservationConfig, environ: Mapping[str, str], method: str) -> Any:
     access_key = _value(environ, "UNIFI_OBSERVATION_ACCESS_KEY")
     secret_key = _value(environ, "UNIFI_OBSERVATION_SECRET_KEY")
     try:
-        return create_s3_client(access_key, secret_key, config.endpoint, config.region, bounded=True)
+        client = create_s3_client(access_key, secret_key, config.endpoint, config.region, bounded=True)
+        if config.sse_c_key_file is not None:
+            expected_url = f"{config.endpoint.rstrip('/')}/{config.bucket}/{INGRESS_KEY}"
+            sent = False
+
+            def require_pinned_url(request: Any, **_: Any) -> None:
+                nonlocal sent
+                if sent or request.method != method or request.url != expected_url:
+                    raise ObservationError("observation SSE-C request must be one send to the configured object URL")
+                sent = True
+
+            client.meta.events.register("before-send.s3", require_pinned_url)
+        return client
     except Exception:
         raise ObservationError("cannot configure the observation ingress client") from None
+
+
+def _sse_c_parameters(path: Path | None) -> dict[str, str]:
+    if path is None:
+        return {}
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            metadata = os.fstat(fd)
+            if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.geteuid()
+                    or stat.S_IMODE(metadata.st_mode) != 0o400):
+                raise ObservationError("observation SSE-C key file must be runtime-owned with mode 0400")
+            with os.fdopen(fd, "rb", closefd=False) as key_file:
+                encoded = key_file.read(46).removesuffix(b"\n")
+        finally:
+            os.close(fd)
+        key = base64.b64decode(encoded, validate=True)
+        if len(key) != 32 or base64.b64encode(key) != encoded:
+            raise ValueError
+    except ObservationError:
+        raise
+    except (OSError, ValueError):
+        raise ObservationError("cannot load a 256-bit observation SSE-C key") from None
+    checksum = hashlib.md5(key, usedforsecurity=False).digest()
+    return {
+        "SSECustomerAlgorithm": "AES256",
+        "SSECustomerKey": encoded.decode("ascii"),
+        "SSECustomerKeyMD5": base64.b64encode(checksum).decode("ascii"),
+    }
+
+
+def _sse_c_confirmed(reply: Mapping[str, Any], params: Mapping[str, str]) -> bool:
+    return not params or (
+        reply.get("SSECustomerAlgorithm") == params["SSECustomerAlgorithm"]
+        and reply.get("SSECustomerKeyMD5") == params["SSECustomerKeyMD5"]
+    )
 
 
 def submit_observation(config: ObservationConfig, environ: Mapping[str, str] = os.environ) -> None:
     """Collect a fresh poll and put one observation, never a registry document."""
     if config.gateway is None:
         raise ObservationError("poll.gateway_ipv4 is required for NAS capture")
+    sse_c = _sse_c_parameters(config.sse_c_key_file)
     user = _value(environ, "UNIFI_SNMP_USER")
     auth = _value(environ, "UNIFI_SNMP_AUTH_KEY")
     privacy = _value(environ, "UNIFI_SNMP_PRIV_KEY")
     if not 1 <= len(user.encode()) <= 32 or min(len(auth.encode()), len(privacy.encode())) < 8:
         raise ObservationError("invalid SNMPv3 authPriv credential lengths")
-    client = _ingress_client(config, environ)
+    client = _ingress_client(config, environ, "PUT")
     result: SNMPObservation = asyncio.run(observe_wan(
         source=config.source, interface_name=config.interface_name, gateway=config.gateway,
         engine_id=config.engine_id, username=user, auth_key=auth, privacy_key=privacy,
@@ -179,7 +239,10 @@ def submit_observation(config: ObservationConfig, environ: Mapping[str, str] = o
                           "ipv4": str(assignment.ipv4)}, separators=(",", ":")).encode()
     verify_observation(payload, config, datetime.now(timezone.utc))
     try:
-        client.put_object(Bucket=config.bucket, Key=INGRESS_KEY, Body=payload, ContentType="application/json")
+        reply = client.put_object(Bucket=config.bucket, Key=INGRESS_KEY, Body=payload,
+                                  ContentType="application/json", **sse_c)
+        if not _sse_c_confirmed(reply, sse_c):
+            raise ObservationError("observation ingress PUT did not attest to SSE-C")
     except Exception:
         raise ObservationError("observation ingress PUT failed; outcome unverified") from None
 
@@ -188,11 +251,14 @@ def read_current_observation(
     config: ObservationConfig, environ: Mapping[str, str] = os.environ,
 ) -> UniFiWANAssignment:
     """Read one configured ingress object. This reader has no registry write path."""
-    client = _ingress_client(config, environ)
+    sse_c = _sse_c_parameters(config.sse_c_key_file)
+    client = _ingress_client(config, environ, "GET")
     try:
-        reply = client.get_object(Bucket=config.bucket, Key=INGRESS_KEY)
+        reply = client.get_object(Bucket=config.bucket, Key=INGRESS_KEY, **sse_c)
         stream = reply["Body"]
         try:
+            if not _sse_c_confirmed(reply, sse_c):
+                raise ObservationError("observation ingress GET did not attest to SSE-C")
             length = reply.get("ContentLength")
             if type(length) is not int or not 0 < length <= MAX_BODY_BYTES:
                 raise ObservationError("observation body must be bounded")
