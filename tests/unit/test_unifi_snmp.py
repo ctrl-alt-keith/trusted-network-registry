@@ -119,3 +119,27 @@ class SNMPSelectionTests(unittest.IsolatedAsyncioTestCase):
         sdk.get_cmd.assert_awaited_once()
         self.assertEqual(sdk.get_cmd.await_args.args[4:], tuple(oid for oid, _ in expected))
         sdk.SnmpEngine.return_value.close_dispatcher.assert_called_once()
+
+    async def test_sdk_engine_rejection_stops_poll_and_closes_dispatcher(self):
+        plausible_row = ((snmp.IF_NAME + (9,), b"secondary"),)
+        sdk = SimpleNamespace(
+            SnmpEngine=Mock(), UsmUserData=Mock(), ContextData=Mock(), ObjectType=tuple, ObjectIdentity=tuple,
+            UdpTransportTarget=SimpleNamespace(create=AsyncMock()),
+            next_cmd=AsyncMock(return_value=(object(), 0, 0, plausible_row)), get_cmd=AsyncMock(),
+            usmHMACSHAAuthProtocol=object(), usmAesCfb128Protocol=object(),
+        )
+        with (
+            patch.object(snmp, "_load_snmp", return_value=(sdk, int, bytes, type(None))),
+            patch.object(snmp, "current_wan_assignment") as qualify,
+        ):
+            with self.assertRaisesRegex(snmp.UniFiSNMPError, "^SNMPv3 query failed$"):
+                await snmp.observe_wan(
+                    source=SOURCE, interface_name="secondary", gateway=IPv4Address(0x0A000001),
+                    engine_id=bytes.fromhex("8000000001"), username="example", auth_key="fixture-auth",
+                    privacy_key="fixture-privacy",
+                )
+
+        sdk.next_cmd.assert_awaited_once()
+        sdk.get_cmd.assert_not_called()
+        qualify.assert_not_called()
+        sdk.SnmpEngine.return_value.close_dispatcher.assert_called_once()

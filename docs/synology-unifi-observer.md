@@ -75,8 +75,15 @@ observation is removed.
    user, security level, and exact response bindings. Pin that engine for
    a second exact GET and verify the address mapping, interface name, link
    up, and unicast/preferred status. Keep the pin in protected task custody,
-   out of logs and the repository. Run the pinned production poll once
-   with no object-storage configuration. The original dashboard reading
+   out of logs and the repository. For the no-upload poll, use a reviewed
+   one-shot runner in the exact observer image that calls
+   `trusted_network_registry.discovery.unifi_snmp.observe_wan()` directly.
+   Supply the verified source, interface, management IPv4, engine pin, and
+   SNMPv3 credentials through protected runtime inputs. Give this runner no
+   observation bucket configuration, storage credentials, or SSE-C key.
+   The shipped `observe-unifi` command uploads after a successful poll.
+   Reserve that command and the example Compose service for step 3.
+   The original dashboard reading
    must be less than five minutes old when each check begins and returns.
    Never re-stamp an earlier reading. Verify exactly one eligible WAN2 IPv4
    and WAN1 exclusion. Stop on a mismatch, stale reading, missing required
