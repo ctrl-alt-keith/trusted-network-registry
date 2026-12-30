@@ -31,14 +31,13 @@ Each entry includes:
 - `cidr`: canonical IPv4 or IPv6 CIDR string.
 - `address_family`: `ipv4` or `ipv6`.
 - `kind`: `static` or `discovered`.
-- `source_type`: `config` or `meraki_uplink_addresses`; the value is tied to
-  `kind`: static entries must use `config`, and discovered entries must use
-  `meraki_uplink_addresses`.
+- `source_type`: `config` for static entries. Discovered entries use
+  `meraki_uplink_addresses` or `unifi_wan_assignment`.
 - `source_ref`: generic operator-controlled reference.
 - `status`: `active` or `inactive`.
 
-The publisher emits `registry.generated_at`, `registry.valid_until`, and
-discovery timestamps in UTC with a trailing `Z` and whole-second precision.
+The ordinary publisher emits UTC timestamps ending in `Z` with whole-second
+precision. The local UniFi preview retains fractional seconds from acquisition.
 The `publish --generated-at` value must be a UTC timestamp ending in `Z`; the
 publisher rejects timestamps without a timezone and normalizes accepted values
 to UTC before rendering.
@@ -49,6 +48,14 @@ Discovered entries may also include:
 - `expires_at`
 
 Consumers should read `registry.valid_until` before using entries.
+
+The local UniFi preview provides only the `unifi-wan2` slot. A populated slot
+requires provenance `unifi_wan_assignment`, `source_ref` `wan2`, one active
+public IPv4 `/32`, and both timestamps. The registry expires no later than
+five minutes after acquisition and cannot outlive the entry. UniFi and Meraki
+discovery cannot share a document. An empty preview represents this dynamic
+slot only. Consumers that validate the old v1 source enum must opt in to the
+new value before any UniFi-backed registry publication.
 
 ## Runtime And Published Schemas
 

@@ -89,6 +89,13 @@ observation is removed.
    against the fresh provider baseline before proposing registry publication or
    ACL execution.
 
-The registry publisher still requires a later input integration and provenance
-update. Keep the [trusted-network publisher and writers](https://github.com/ctrl-alt-keith/lke-image-lab/blob/main/docs/trusted-network-operations.md)
-held during qualification.
+For the no-write comparison, run `trusted-network-registry preview-unifi-registry
+--config <reader-config> --output <private-new-file>` with the ingress reader.
+A qualified observation yields one WAN2 host; an expired or ineligible matching
+observation yields an empty dynamic set. This command writes only the local
+preview. An ingress, identity, or format error exits unsuccessfully. Use only
+the output from that exact successful invocation in the preservation preview.
+
+Keep the [trusted-network publisher and writers](https://github.com/ctrl-alt-keith/lke-image-lab/blob/main/docs/trusted-network-operations.md)
+held. A production consumer must retire an expired owned route even when no
+new registry object arrives, while retaining independently owned routes.

@@ -181,8 +181,7 @@ class RegistryTests(unittest.TestCase):
 
         with self.assertRaisesRegex(
             SchemaError,
-            rf"entries\[{discovered_index}\]\.source_type must be "
-            "meraki_uplink_addresses for discovered entries",
+            rf"entries\[{discovered_index}\]\.source_type must identify a discovery source",
         ):
             validate_registry_document(document)
 

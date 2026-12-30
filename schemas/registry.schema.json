@@ -39,11 +39,20 @@
           "cidr": { "type": "string", "minLength": 1 },
           "address_family": { "enum": ["ipv4", "ipv6"] },
           "kind": { "enum": ["static", "discovered"] },
-          "source_type": { "enum": ["config", "meraki_uplink_addresses"] },
+          "source_type": { "enum": ["config", "meraki_uplink_addresses", "unifi_wan_assignment"] },
           "source_ref": { "type": "string", "minLength": 1 },
           "observed_at": { "type": "string", "format": "date-time" },
           "expires_at": { "type": "string", "format": "date-time" },
           "status": { "enum": ["active", "inactive"] }
+        },
+        "if": { "properties": { "source_type": { "const": "unifi_wan_assignment" } } },
+        "then": {
+          "required": ["observed_at", "expires_at"],
+          "properties": {
+            "id": { "const": "unifi-wan2" }, "source_ref": { "const": "wan2" },
+            "address_family": { "const": "ipv4" }, "kind": { "const": "discovered" },
+            "status": { "const": "active" }, "cidr": { "pattern": "/32$" }
+          }
         }
       }
     },

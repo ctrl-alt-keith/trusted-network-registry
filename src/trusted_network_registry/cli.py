@@ -13,6 +13,7 @@ from .object_storage import ObjectStorageError, ObjectStorageUploadResult
 from .publish import publish_once
 from .schema import SchemaError, validate_registry_document
 from .unifi_observation import load_observation_config, read_current_observation, submit_observation
+from .unifi_registry_preview import preview_unifi_registry
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,6 +43,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     verify = subcommands.add_parser("verify-unifi-observation", help="read and verify one UniFi observation")
     verify.add_argument("--config", required=True, type=Path)
+
+    preview = subcommands.add_parser("preview-unifi-registry", help="render one local WAN2 registry preview")
+    preview.add_argument("--config", required=True, type=Path)
+    preview.add_argument("--output", required=True, type=Path)
     return parser
 
 
@@ -93,6 +98,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "verify-unifi-observation":
             read_current_observation(load_observation_config(args.config))
             print(json.dumps({"status": "observation_verified"}))
+            return 0
+        if args.command == "preview-unifi-registry":
+            count = preview_unifi_registry(args.config, args.output)
+            print(json.dumps({"status": "local_preview", "entries": count}))
             return 0
     except (
         OSError,
