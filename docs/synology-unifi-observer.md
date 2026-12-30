@@ -103,6 +103,16 @@ observation yields an empty dynamic set. This command writes only the local
 preview. An ingress, identity, or format error exits unsuccessfully. Use only
 the output from that exact successful invocation in the preservation preview.
 
+For a fifteen-minute NAS schedule, explicitly set
+`ingress.max_observation_age_seconds = 1200` on the projection reader and
+configure the guarded WAN2 consumer to enforce the same hard limit. Omission
+keeps the five-minute projection default. The uploader and
+`verify-unifi-observation` still require an observation under five minutes old.
+The continuous projection expires twenty minutes after the original poll start,
+including when a scheduled poll is missed. Reading the object again does not
+advance that deadline. Run the writer's expiry tick every minute, even during
+storage outages, and retain its durable replay watermark.
+
 Keep the [trusted-network publisher and writers](https://github.com/ctrl-alt-keith/lke-image-lab/blob/main/docs/trusted-network-operations.md)
 held. A production consumer must retire an expired owned route even when no
 new registry object arrives, while retaining independently owned routes.

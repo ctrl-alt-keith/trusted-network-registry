@@ -7,7 +7,7 @@ import ipaddress
 from urllib.parse import urlparse
 from typing import Any
 
-from .discovery.unifi import _is_public_unicast
+from .discovery.unifi import WAN2_CONTINUOUS_WINDOW, WAN_OBSERVATION_WINDOW, _is_public_unicast
 
 
 class SchemaError(ValueError):
@@ -60,7 +60,11 @@ def validate_rfc3339_z(value: str, field: str) -> datetime:
     return parsed
 
 
-def validate_registry_document(document: dict[str, Any]) -> None:
+def validate_registry_document(
+    document: dict[str, Any], *, wan2_max_age: timedelta = WAN_OBSERVATION_WINDOW,
+) -> None:
+    if wan2_max_age not in (WAN_OBSERVATION_WINDOW, WAN2_CONTINUOUS_WINDOW):
+        raise SchemaError("invalid WAN2 maximum age")
     if not isinstance(document, dict):
         raise SchemaError("registry document must be an object")
     _require(document, REGISTRY_REQUIRED, "registry document")
@@ -148,7 +152,7 @@ def validate_registry_document(document: dict[str, Any]) -> None:
             if set(timestamps) != {"observed_at", "expires_at"}:
                 raise SchemaError("UniFi discovery requires acquisition and expiry timestamps")
             observed, expires = timestamps["observed_at"], timestamps["expires_at"]
-            if not (observed <= generated_at < valid_until <= expires <= observed + timedelta(minutes=5)):
+            if not (observed <= generated_at < valid_until <= expires <= observed + wan2_max_age):
                 raise SchemaError("UniFi observation must bound the registry validity window")
         _non_empty_string(entry["source_ref"], f"entries[{index}].source_ref")
         if not isinstance(entry["status"], str) or entry["status"] not in ENTRY_STATUSES:

@@ -4,13 +4,16 @@ from ipaddress import IPv4Address
 from pathlib import Path
 import json
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from trusted_network_registry.discovery.unifi import UniFiWANAssignment, UniFiWANSource
+from trusted_network_registry.discovery.unifi import (
+    WAN2_CONTINUOUS_WINDOW, WAN_OBSERVATION_WINDOW, UniFiWANAssignment, UniFiWANSource,
+)
 from trusted_network_registry.schema import SchemaError, validate_registry_document
 from trusted_network_registry.unifi_observation import ObservationError, ObservationIneligible
-from trusted_network_registry.unifi_registry_preview import preview_unifi_registry, project_wan2
+from trusted_network_registry.unifi_registry_preview import preview_unifi_registry, project_wan2, read_wan2_projection
 
 
 MODULE = "trusted_network_registry.unifi_registry_preview"
@@ -46,7 +49,9 @@ class WAN2RegistryPreviewTests(unittest.TestCase):
         self.assertEqual(project_wan2(shared, STARTED + timedelta(seconds=1))["entries"], [])
 
     def test_local_preview_explicitly_empty_and_transport_error_never_writes(self):
-        with tempfile.TemporaryDirectory() as folder, patch(f"{MODULE}.load_observation_config"):
+        with tempfile.TemporaryDirectory() as folder, patch(
+            f"{MODULE}.load_observation_config", return_value=SimpleNamespace(max_observation_age=WAN_OBSERVATION_WINDOW),
+        ):
             config, output = Path(folder, "input.toml"), Path(folder, "private.json")
             with patch(f"{MODULE}.read_current_observation", side_effect=ObservationError("unavailable")):
                 with self.assertRaises(ObservationError):
@@ -58,3 +63,28 @@ class WAN2RegistryPreviewTests(unittest.TestCase):
             self.assertEqual(output.stat().st_mode & 0o777, 0o600)
             with self.assertRaisesRegex(ValueError, "new output file"):
                 preview_unifi_registry(config, output)
+
+    def test_read_projection_uses_only_supplied_credentials_and_post_read_clock(self):
+        expires = STARTED + WAN2_CONTINUOUS_WINDOW
+        supplied = {"UNIFI_OBSERVATION_ACCESS_KEY": "fixture-key"}
+        with (
+            patch(
+                f"{MODULE}.load_observation_config",
+                return_value=SimpleNamespace(max_observation_age=WAN2_CONTINUOUS_WINDOW),
+            ) as load_config,
+            patch(f"{MODULE}.read_current_observation", return_value=ASSIGNMENT) as read,
+            patch(f"{MODULE}.datetime") as clock,
+            patch("trusted_network_registry.discovery.unifi._is_public_unicast", return_value=True),
+            patch("trusted_network_registry.schema._is_public_unicast", return_value=True),
+        ):
+            clock.now.return_value = STARTED + timedelta(minutes=15)
+            document = read_wan2_projection(Path("ingress.toml"), environ=supplied)
+            self.assertEqual(document["registry"]["valid_until"], "2026-01-01T00:20:00.123456Z")
+            self.assertEqual(len(document["entries"]), 1)
+            read.assert_called_once_with(load_config.return_value, supplied, max_age=WAN2_CONTINUOUS_WINDOW)
+            with self.assertRaises(SchemaError):
+                validate_registry_document(document)
+            validate_registry_document(document, wan2_max_age=WAN2_CONTINUOUS_WINDOW)
+
+            clock.now.return_value = expires
+            self.assertEqual(read_wan2_projection(Path("ingress.toml"), environ=supplied)["entries"], [])
