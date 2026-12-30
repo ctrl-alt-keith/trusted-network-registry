@@ -65,6 +65,9 @@ required fields for the deployed version. Use a scoped receiver that can
 authenticate the signal. Change-only delivery needs a separate periodic
 current-state read. [UniFi log export](https://help.ui.com/hc/en-us/articles/33349041044119-UniFi-System-Logs-SIEM-Integration)
 
+The [Synology observer qualification](synology-unifi-observer.md) supplies an
+independent current read and a private ingress object.
+
 ## Object Storage Uploads
 
 For Object Storage publishing, configure:

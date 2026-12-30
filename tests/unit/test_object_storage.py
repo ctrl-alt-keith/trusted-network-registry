@@ -1,8 +1,11 @@
 import hashlib
 import json
 from pathlib import Path
+import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
 from trusted_network_registry.config import PublishConfig
 from trusted_network_registry.object_storage import (
@@ -10,6 +13,7 @@ from trusted_network_registry.object_storage import (
     ObjectStorageError,
     ObjectStorageUploadError,
     ObjectStorageUploadResult,
+    create_s3_client,
     upload_registry_payload,
 )
 from trusted_network_registry.publish import publish_once
@@ -39,6 +43,15 @@ class FakeS3Client:
 
 
 class ObjectStorageTests(unittest.TestCase):
+    def test_bounded_client_uses_one_attempt_and_short_timeouts(self) -> None:
+        boto = SimpleNamespace(client=Mock())
+        config = SimpleNamespace(Config=Mock())
+        with patch.dict(sys.modules, {"boto3": boto, "botocore.config": config}):
+            create_s3_client("fixture-id", "fixture-secret", "https://example.com", "example", bounded=True)
+        config.Config.assert_called_once_with(signature_version="s3v4", connect_timeout=2, read_timeout=3,
+                                              retries={"total_max_attempts": 1}, s3={"addressing_style": "path"})
+        self.assertIs(boto.client.call_args.kwargs["config"], config.Config.return_value)
+
     def test_upload_registry_payload_uses_private_acl_and_env_credentials(self) -> None:
         registry = json.loads((ROOT / "examples/registry.example.json").read_text())
         client = FakeS3Client()

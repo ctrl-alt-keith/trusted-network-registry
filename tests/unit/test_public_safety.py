@@ -94,6 +94,9 @@ class PublicSafetyTests(unittest.TestCase):
             ROOT / "deploy/synology/config.example.toml",
             ROOT / "deploy/synology/docker-compose.example.yml",
             ROOT / "deploy/synology/publisher.env.example",
+            ROOT / "deploy/synology/observation-config.example.toml",
+            ROOT / "deploy/synology/docker-compose.observer.example.yml",
+            ROOT / "deploy/synology/observation.env.example",
         ]:
             with self.subTest(path=path.name):
                 text = path.read_text(encoding="utf-8")

@@ -1,0 +1,12 @@
+services:
+  observer:
+    image: trusted-network-nas-observer:local
+    command: ["observe-unifi", "--once", "--config", "/config/observation.toml"]
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    env_file: [./observation.env]
+    volumes:
+      - ./observation.toml:/config/observation.toml:ro
