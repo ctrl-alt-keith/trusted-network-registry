@@ -66,11 +66,22 @@ observation is removed.
    site-level SNMP settings. Verify how to restrict effective UDP 161 reachability
    to the approved NAS and gateway before enabling SNMP. Stop if scope cannot
    be confined, including same-segment access.
-2. Under a separate approval, read `SNMP-FRAMEWORK-MIB::snmpEngineID.0` via
-   `authPriv` on the independently identified management target. Pin the
-   authenticated engine and check one poll against the dashboard. Confirm WAN2
-   mapping, one public IPv4, and WAN1 exclusion. Stop on missing MIB rows or
-   unexpected listeners. Restore the prior SNMP state when the canary ends.
+2. Under separate approval, send an `authPriv` exact GET to the independently
+   identified management target for the `IP-MIB::ipAddressIfIndex` entry of the
+   current dashboard WAN2 IPv4. Some gateways omit
+   `SNMP-FRAMEWORK-MIB::snmpEngineID.0`. Take the engine ID from
+   `msgAuthoritativeEngineID` in the authenticated USM response. This is
+   trust on first use for the engine ID. Require the expected endpoint,
+   user, security level, and exact response bindings. Pin that engine for
+   a second exact GET and verify the address mapping, interface name, link
+   up, and unicast/preferred status. Keep the pin in protected task custody,
+   out of logs and the repository. Run the pinned production poll once
+   with no object-storage configuration. The original dashboard reading
+   must be less than five minutes old when each check begins and returns.
+   Never re-stamp an earlier reading. Verify exactly one eligible WAN2 IPv4
+   and WAN1 exclusion. Stop on a mismatch, stale reading, missing required
+   MIB row, or unexpected listener. Restore the prior SNMP state when the
+   canary ends, regardless of result.
 3. With separately approved ingress-only credentials, test one Put/Get pair.
    Verify the NAS key lacks authoritative registry access and the reader cannot
    write ingress. Test expiry and failed reads. Verify the combined no-write
