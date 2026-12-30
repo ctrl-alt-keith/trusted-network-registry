@@ -2,6 +2,8 @@ from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 from io import BytesIO, StringIO
 from contextlib import redirect_stdout
+from base64 import b64encode
+from hashlib import md5
 from ipaddress import IPv4Address
 import json
 from pathlib import Path
@@ -149,3 +151,106 @@ class ObservationTests(unittest.TestCase):
         with patch("trusted_network_registry.cli.read_current_observation"), redirect_stdout(StringIO()) as output:
             self.assertEqual(main(["verify-unifi-observation", "--config", str(EXAMPLE)]), 0)
         self.assertEqual(json.loads(output.getvalue()), {"status": "observation_verified"})
+
+    def _encrypted_config(self, directory):
+        key = bytes(range(32))
+        key_file = Path(directory) / "synthetic.b64"
+        key_file.write_bytes(b64encode(key) + b"\n")
+        key_file.chmod(0o400)
+        parameters = {
+            "SSECustomerAlgorithm": "AES256",
+            "SSECustomerKey": b64encode(key).decode(),
+            "SSECustomerKeyMD5": b64encode(md5(key, usedforsecurity=False).digest()).decode(),
+        }
+        settings = Path(directory) / "observation.toml"
+        settings.write_text(EXAMPLE.read_text().replace(
+            "[ingress]", f'[ingress]\nsse_c_key_file = "{key_file}"',
+        ))
+        encrypted = replace(load_observation_config(settings), gateway=self.config.gateway)
+        return encrypted, parameters
+
+    def test_sse_c_attests_both_transfers_and_preserves_original_clock(self):
+        with tempfile.TemporaryDirectory() as temp:
+            config, parameters = self._encrypted_config(temp)
+            client = Mock()
+            attestation = {name: value for name, value in parameters.items() if name != "SSECustomerKey"}
+            client.put_object.return_value = attestation
+            body = self.body()
+            stream = BytesIO(body)
+            client.get_object.return_value = {**attestation, "ContentLength": len(body), "Body": stream}
+            assignment = UniFiWANAssignment(config.source, self.started, IPv4Address(EXAMPLE_IPV4), True)
+            with (
+                patch(f"{MODULE}.create_s3_client", return_value=client),
+                patch(f"{MODULE}.observe_wan", new_callable=AsyncMock,
+                      return_value=SNMPObservation(assignment, self.completed)),
+                patch("trusted_network_registry.discovery.unifi._is_public_unicast", return_value=True),
+            ):
+                submit_observation(config, POLL_ENV)
+                accepted = read_current_observation(config, STORAGE_ENV)
+            self.assertEqual(accepted.expires_at, self.started + timedelta(minutes=5))
+            self.assertTrue(stream.closed)
+            client.put_object.assert_called_once_with(Bucket=config.bucket, Key=INGRESS_KEY,
+                                                      Body=client.put_object.call_args.kwargs["Body"],
+                                                      ContentType="application/json", **parameters)
+            client.get_object.assert_called_once_with(Bucket=config.bucket, Key=INGRESS_KEY, **parameters)
+
+    def test_sse_c_rejects_key_file_before_poll_or_client(self):
+        with tempfile.TemporaryDirectory() as temp:
+            config, _ = self._encrypted_config(temp)
+            key_file = config.sse_c_key_file
+            link = key_file.with_suffix(".link")
+            link.symlink_to(key_file)
+            with patch(f"{MODULE}.create_s3_client") as factory, patch(f"{MODULE}.observe_wan") as poll:
+                cases = (link, key_file.with_suffix(".absent"), Path(temp), key_file)
+                key_file.chmod(0o600)
+                for path in cases:
+                    bad = replace(config, sse_c_key_file=path)
+                    with self.assertRaises(ObservationError):
+                        submit_observation(bad, POLL_ENV)
+                key_file.write_bytes(b"not base64")
+                key_file.chmod(0o400)
+                with self.assertRaises(ObservationError):
+                    read_current_observation(config, STORAGE_ENV)
+            factory.assert_not_called()
+            poll.assert_not_called()
+
+    def test_sse_c_unattested_get_closes_body_and_put_does_not_retry(self):
+        with tempfile.TemporaryDirectory() as temp:
+            config, _ = self._encrypted_config(temp)
+            client = Mock()
+            body = Mock()
+            client.get_object.return_value = {"Body": body, "SSECustomerAlgorithm": "AES256"}
+            client.put_object.return_value = {"SSECustomerAlgorithm": "AES256", "SSECustomerKeyMD5": "wrong"}
+            assignment = UniFiWANAssignment(config.source, self.started, IPv4Address(EXAMPLE_IPV4), True)
+            with (
+                patch(f"{MODULE}.create_s3_client", return_value=client),
+                patch(f"{MODULE}.observe_wan", new_callable=AsyncMock,
+                      return_value=SNMPObservation(assignment, self.completed)),
+                patch("trusted_network_registry.discovery.unifi._is_public_unicast", return_value=True),
+            ):
+                with self.assertRaisesRegex(ObservationError, "GET did not attest"):
+                    read_current_observation(config, STORAGE_ENV)
+                with self.assertRaisesRegex(ObservationError, "PUT failed; outcome unverified"):
+                    submit_observation(config, POLL_ENV)
+            body.close.assert_called_once()
+            body.read.assert_not_called()
+            client.put_object.assert_called_once()
+
+    def test_sse_c_send_guard_refuses_other_objects_and_followups(self):
+        with tempfile.TemporaryDirectory() as temp:
+            config, _ = self._encrypted_config(temp)
+            client = Mock()
+            client.get_object.side_effect = RuntimeError("fixture")
+            with patch(f"{MODULE}.create_s3_client", return_value=client):
+                with self.assertRaises(ObservationError):
+                    read_current_observation(config, STORAGE_ENV)
+            event, guard = client.meta.events.register.call_args.args
+            self.assertEqual(event, "before-send.s3")
+            object_url = f"{config.endpoint.rstrip('/')}/{config.bucket}/{INGRESS_KEY}"
+            for method, url in (("GET", object_url + "?region=1"), ("HEAD", object_url), ("PUT", object_url),
+                                ("GET", "https://example.org/" + INGRESS_KEY)):
+                with self.assertRaises(ObservationError):
+                    guard(Mock(method=method, url=url))
+            guard(Mock(method="GET", url=object_url))
+            with self.assertRaises(ObservationError):
+                guard(Mock(method="GET", url=object_url))
