@@ -18,7 +18,10 @@ import tomllib
 from typing import Any
 from urllib.parse import urlsplit
 
-from .discovery.unifi import UniFiWANAssignment, UniFiWANSource, current_wan_assignment
+from .discovery.unifi import (
+    WAN2_CONTINUOUS_WINDOW, WAN_OBSERVATION_WINDOW, UniFiWANAssignment, UniFiWANSource,
+    current_wan_assignment,
+)
 from .discovery.unifi_snmp import POLL_SECONDS, SNMPObservation, is_management_ipv4, observe_wan
 from .object_storage import create_s3_client
 from .registry import parse_timestamp
@@ -49,6 +52,7 @@ class ObservationConfig:
     region: str
     gateway: IPv4Address | None
     sse_c_key_file: Path | None = None
+    max_observation_age: timedelta = WAN_OBSERVATION_WINDOW
 
     def pin(self) -> dict[str, Any]:
         return {**asdict(self.source), "interface_name": self.interface_name, "engine_id": self.engine_id.hex()}
@@ -76,8 +80,11 @@ def load_observation_config(path: Path) -> ObservationConfig:
         source = UniFiWANSource(**{key: pin[key] for key in SOURCE_FIELDS})
 
         ingress = _keys(config["ingress"], {"endpoint_url", "region", "bucket", "authoritative_bucket"},
-                        frozenset({"sse_c_key_file"}))
-        if any(not isinstance(value, str) for value in ingress.values()):
+                        frozenset({"sse_c_key_file", "max_observation_age_seconds"}))
+        max_age_seconds = ingress.get("max_observation_age_seconds", 300)
+        if type(max_age_seconds) is not int or max_age_seconds not in (300, WAN2_CONTINUOUS_WINDOW.total_seconds()):
+            raise ObservationError("observation maximum age must be 300 or 1200 seconds")
+        if any(not isinstance(value, str) for key, value in ingress.items() if key != "max_observation_age_seconds"):
             raise ObservationError("invalid observation ingress settings")
         endpoint = urlsplit(ingress["endpoint_url"])
         if (
@@ -107,7 +114,8 @@ def load_observation_config(path: Path) -> ObservationConfig:
                 raise ObservationError("gateway must be a private management IPv4")
 
         return ObservationConfig(source, pin["interface_name"], bytes.fromhex(pin["engine_id"]),
-                                 ingress["bucket"], ingress["endpoint_url"], ingress["region"], gateway, key_file)
+                                 ingress["bucket"], ingress["endpoint_url"], ingress["region"], gateway, key_file,
+                                 timedelta(seconds=max_age_seconds))
     except ObservationError:
         raise
     except (OSError, TypeError, ValueError):
@@ -127,7 +135,9 @@ def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def verify_observation(body: bytes, config: ObservationConfig, now: datetime) -> UniFiWANAssignment:
+def verify_observation(
+    body: bytes, config: ObservationConfig, now: datetime, *, max_age: timedelta = WAN_OBSERVATION_WINDOW,
+) -> UniFiWANAssignment:
     """Validate the exact pin and original clock of a single ingress object."""
     if not isinstance(body, bytes) or not 0 < len(body) <= MAX_BODY_BYTES:
         raise ObservationError("observation body must be bounded")
@@ -150,7 +160,7 @@ def verify_observation(body: bytes, config: ObservationConfig, now: datetime) ->
         raise
     except (ValueError, TypeError, RecursionError):
         raise ObservationError("malformed observation JSON") from None
-    if current_wan_assignment(assignment, source=config.source, now=now) is None:
+    if current_wan_assignment(assignment, source=config.source, now=now, max_age=max_age) is None:
         raise ObservationIneligible("observation is stale or IPv4 is ineligible")
     return assignment
 
@@ -252,7 +262,8 @@ def submit_observation(config: ObservationConfig, environ: Mapping[str, str] = o
 
 
 def read_current_observation(
-    config: ObservationConfig, environ: Mapping[str, str] = os.environ,
+    config: ObservationConfig, environ: Mapping[str, str] = os.environ, *,
+    max_age: timedelta = WAN_OBSERVATION_WINDOW,
 ) -> UniFiWANAssignment:
     """Read one configured ingress object. This reader has no registry write path."""
     sse_c = _sse_c_parameters(config.sse_c_key_file)
@@ -275,4 +286,4 @@ def read_current_observation(
         raise
     except Exception:
         raise ObservationError("observation ingress GET failed") from None
-    return verify_observation(payload, config, datetime.now(timezone.utc))
+    return verify_observation(payload, config, datetime.now(timezone.utc), max_age=max_age)

@@ -48,6 +48,25 @@ class ObservationTests(unittest.TestCase):
             with self.assertRaises(ObservationError):
                 verify_observation(self.body(), self.config, accepted.expires_at)
 
+    def test_continuity_window_is_explicit_and_preserves_capture_freshness(self):
+        window = timedelta(minutes=20)
+        now = self.started + timedelta(minutes=15)
+        with patch("trusted_network_registry.discovery.unifi._is_public_unicast", return_value=True):
+            with self.assertRaises(ObservationError):
+                verify_observation(self.body(), self.config, now)
+            self.assertEqual(
+                verify_observation(self.body(), self.config, now, max_age=window).observed_at, self.started,
+            )
+            with self.assertRaises(ObservationError):
+                verify_observation(self.body(), self.config, self.started + window, max_age=window)
+            with self.assertRaisesRegex(ObservationError, "source pin"):
+                verify_observation(
+                    self.body(source={**self.config.pin(), "engine_id": "8000000002"}),
+                    self.config, now, max_age=window,
+                )
+        with self.assertRaises(ObservationError):
+            verify_observation(self.body(ipv4="100.64.0.1"), self.config, now, max_age=window)
+
     def test_rejects_source_clock_and_address_mismatches(self):
         bodies = [self.body(source={**self.config.pin(), field: value})
                   for field, value in (("engine_id", "8000000002"), ("wan_id", "WAN1"), ("interface_name", "other"))]
@@ -85,6 +104,18 @@ class ObservationTests(unittest.TestCase):
                 path = Path(tmp) / "config.toml"
                 path.write_text(changed)
                 with self.assertRaises(ObservationError):
+                    load_observation_config(path)
+
+    def test_reader_config_only_accepts_an_explicit_supported_window(self):
+        config_text = EXAMPLE.read_text()
+        self.assertEqual(load_observation_config(EXAMPLE).max_observation_age, timedelta(minutes=5))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            path.write_text(config_text.replace("[ingress]", "[ingress]\nmax_observation_age_seconds = 1200"))
+            self.assertEqual(load_observation_config(path).max_observation_age, timedelta(minutes=20))
+            for invalid in ("1201", "1200.0", "true"):
+                path.write_text(config_text.replace("[ingress]", f"[ingress]\nmax_observation_age_seconds = {invalid}"))
+                with self.subTest(invalid=invalid), self.assertRaises(ObservationError):
                     load_observation_config(path)
 
     def test_submit_puts_only_observation_bucket_and_never_on_poll_failure(self):

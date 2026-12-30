@@ -12,6 +12,7 @@ from ..registry import parse_timestamp
 
 
 WAN_OBSERVATION_WINDOW = timedelta(minutes=5)
+WAN2_CONTINUOUS_WINDOW = timedelta(minutes=20)
 WAN_EVENT_CLOCK_SKEW = timedelta(seconds=5)
 _FIELD = re.compile(r"(?:^| )([A-Za-z][A-Za-z0-9]*)=")
 _ESCAPED_VALUE = re.compile(r"(\\[\\=nr])")
@@ -60,6 +61,7 @@ def current_wan_assignment(
     source: UniFiWANSource,
     changes: Iterable[UniFiWANChange] = (),
     now: datetime | None = None,
+    max_age: timedelta = WAN_OBSERVATION_WINDOW,
 ) -> UniFiWANAssignment | None:
     """Accept a current read only; change events can invalidate it without extending it."""
     timestamp = now if now is not None else datetime.now(timezone.utc)
@@ -69,7 +71,7 @@ def current_wan_assignment(
         or assignment.online is not True
         or not isinstance(assignment.ipv4, IPv4Address)
         or not _is_public_unicast(assignment.ipv4)
-        or not _within_window(assignment.observed_at, timestamp)
+        or not _within_window(assignment.observed_at, timestamp, max_age)
     ):
         return None
     if any(
@@ -126,11 +128,11 @@ def parse_wan_change(
     return UniFiWANChange(source, observed_at, prior, current)
 
 
-def _within_window(observed_at: datetime, now: datetime) -> bool:
+def _within_window(observed_at: datetime, now: datetime, max_age: timedelta) -> bool:
     return (
         observed_at.utcoffset() is not None
         and now.utcoffset() is not None
-        and timedelta(0) <= now - observed_at < WAN_OBSERVATION_WINDOW
+        and timedelta(0) <= now - observed_at < max_age
     )
 
 
